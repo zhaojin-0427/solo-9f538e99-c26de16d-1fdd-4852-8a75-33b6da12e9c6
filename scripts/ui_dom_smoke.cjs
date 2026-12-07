@@ -118,6 +118,46 @@ async function main() {
   );
   check("driver built minimal fix", minimal !== seedRu);
 
+  // --- =n special-case revision: gate must reject with expandable examples
+  let exploitRu = seedRu;
+  for (const n of [1, 21, 31, 41, 51, 61, 71, 81]) {
+    exploitRu = exploitRu.replace(
+      "      few {",
+      `      =${n} {Запись эфира уже посмотрел # зритель. Ссылка на запись: {replayUrl}}\n      few {`);
+  }
+  document.getElementById("rev-ru").value = exploitRu;
+  document.getElementById("rev-author").value = "DOM译员-=n";
+  document.getElementById("rev-form").dispatchEvent(
+    new window.Event("submit", { bubbles: true, cancelable: true }));
+  const eqCard = await waitFor(() => {
+    const cards = [...document.querySelectorAll("#rev-list .rev-card")];
+    return cards.find((c) => c.querySelector(".rev-who")?.textContent.includes("DOM译员-=n"));
+  }, 15000, "=n exploit revision card");
+  check("=n exploit card shows pre-check rejection box",
+    !!eqCard.querySelector(".gate-box.bad"));
+  eqCard.querySelector('[data-action="accept"]').click();
+  await waitFor(() => document.querySelector(`#rev-list .rev-card[data-rev-id="${eqCard.dataset.revId}"]`)
+    ?.classList.contains("status-rejected"), 20000, "=n exploit rejected at accept");
+  const eqRejected = document.querySelector(`#rev-list .rev-card[data-rev-id="${eqCard.dataset.revId}"]`);
+  check("=n exploit card becomes rejected", !!eqRejected && eqRejected.classList.contains("status-rejected"));
+  const partialItem = [...eqRejected.querySelectorAll(".example-item")]
+    .find((d) => /部分人数|=n 特例/.test(d.querySelector(".ex-head")?.textContent || ""));
+  check("rejected card carries a partial-fix example with state and count",
+    !!partialItem && /n=\d+/.test(partialItem.querySelector(".ex-head").textContent)
+    && !!partialItem.querySelector(".ex-tpl.ru-base")
+    && !!partialItem.querySelector(".ex-tpl.ru-cand"));
+  if (partialItem) partialItem.open = true;
+  const compareBtn = partialItem && partialItem.querySelector('[data-action="example-render"]');
+  check("example comparison button present", !!compareBtn);
+  if (compareBtn) {
+    compareBtn.click();
+    await waitFor(() => partialItem.querySelectorAll(".ex-render .render-text").length === 3,
+      15000, "three snapshot render columns");
+    const cols = [...partialItem.querySelectorAll(".ex-render .render-text")].map((e) => e.textContent);
+    check("snapshot shows ZH / current RU / candidate RU columns", cols.length === 3);
+    check("candidate snapshot column still misses the link", !cols[2].includes("http"), cols[2].slice(0, 120));
+  }
+
   // --- submit revision through the actual form
   document.getElementById("rev-author").value = "DOM译员-A";
   document.getElementById("rev-note").value = "DOM 冒烟：补 one 链接";

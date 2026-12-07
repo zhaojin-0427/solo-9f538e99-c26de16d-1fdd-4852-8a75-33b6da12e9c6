@@ -192,13 +192,24 @@ def accept_revision(revision_id: str):
         current["zh"], current["ru"], rev["ru"],
         current["max_count"], current.get("state"),
     )
+    # Freeze the active draft at decision time: rejected-card examples must
+    # stay comparable even if the active draft changes later.
+    decision_snapshot = {
+        "zh": current["zh"],
+        "base_ru": current["ru"],
+        "candidate_ru": rev["ru"],
+        "max_count": current["max_count"],
+        "state_cfg": current.get("state"),
+        "decided_at": now_iso(),
+    }
     if gate["accepted"]:
         new_current = store.set_current_ru(
             rev["ru"], revision_id, actor=rev.get("author") or "译员"
         )
         decided = store.decide_revision(
             revision_id, "accepted", reason="通过入账校验：已修复至少一组原错误输入，"
-                                            "且原先合格分支原样保留。", gate=gate
+                                            "且原先合格分支原样保留。", gate=gate,
+            snapshot=decision_snapshot,
         )
         report = analyze_texts(
             new_current["zh"], new_current["ru"],
@@ -210,7 +221,7 @@ def accept_revision(revision_id: str):
     reason_text = "；".join(gate["reasons"]) or "未通过入账校验"
     decided = store.decide_revision(
         revision_id, "rejected", reason=reason_text,
-        examples=gate["examples"], gate=gate,
+        examples=gate["examples"], gate=gate, snapshot=decision_snapshot,
     )
     return jsonify({"ok": False, "code": "GATE_REJECTED", "message": reason_text,
                     "gate": gate, "revision": decided}), 422
@@ -229,9 +240,69 @@ def reject_revision(revision_id: str):
     if rev["status"] != "pending":
         return jsonify({"ok": False, "error": f"该修订已处理（{rev['status']}）"}), 409
     examples = body.get("examples") if isinstance(body.get("examples"), list) else None
+    current = store.get_current()
+    decision_snapshot = {
+        "zh": current["zh"],
+        "base_ru": current["ru"],
+        "candidate_ru": rev["ru"],
+        "max_count": current["max_count"],
+        "state_cfg": current.get("state"),
+        "decided_at": now_iso(),
+    }
     decided = store.decide_revision(revision_id, "rejected", reason=reason[:1000],
-                                    examples=examples)
+                                    examples=examples, snapshot=decision_snapshot)
     return jsonify({"ok": True, "revision": decided})
+
+
+@bp.post("/api/revisions/<revision_id>/example_render")
+def revision_example_render(revision_id: str):
+    """Re-render a rejected-card example against the frozen decision snapshot.
+
+    Body: ``{"state": "live|replay", "n": <int>}``.  The two Russian columns
+    are the active draft and the candidate revision as they were at decision
+    time, plus the Chinese source; later changes to the active draft do not
+    affect the result.
+    """
+    body = _json_body()
+    state = body.get("state", "replay")
+    if state not in ("live", "replay"):
+        return jsonify({"ok": False, "error": "state 只能是 live 或 replay"}), 400
+    rev = _store().get_revision(revision_id)
+    if rev is None:
+        return jsonify({"ok": False, "error": "修订不存在"}), 404
+    snapshot = rev.get("snapshot")
+    if not snapshot:
+        return jsonify({"ok": False, "error": "该修订没有入账时的现用稿快照，无法复看"}), 409
+    try:
+        n = _parse_max(body.get("n"), default=0)
+    except CountRangeError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    if n > int(snapshot.get("max_count", 0)):
+        return jsonify({"ok": False,
+                        "error": f"人数 {n} 超出该修订入账时的上限 {snapshot['max_count']}"}), 400
+    try:
+        result = render_for_input(
+            snapshot["zh"], snapshot["base_ru"], state, n,
+            snapshot.get("state_cfg"),
+        )
+        candidate = render_for_input(
+            snapshot["zh"], snapshot["candidate_ru"], state, n,
+            snapshot.get("state_cfg"),
+        )
+    except (CountRangeError, ICUError) as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({
+        "ok": True,
+        "state": state,
+        "state_label": result["state_label"],
+        "n": n,
+        "snapshot_at": snapshot.get("decided_at"),
+        "columns": {
+            "zh": result["columns"]["zh"],
+            "base_ru": result["columns"]["ru"],
+            "candidate_ru": candidate["columns"]["ru"],
+        },
+    })
 
 
 # ------------------------------------------------------------------ demo reset

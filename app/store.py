@@ -143,7 +143,8 @@ class Store:
 
     def decide_revision(self, revision_id: str, status: str, reason: str = "",
                        examples: list[dict[str, Any]] | None = None,
-                       gate: dict[str, Any] | None = None) -> dict[str, Any] | None:
+                       gate: dict[str, Any] | None = None,
+                       snapshot: dict[str, Any] | None = None) -> dict[str, Any] | None:
         with self.lock:
             for rev in self._data["revisions"]:
                 if rev["id"] == revision_id:
@@ -154,6 +155,11 @@ class Store:
                         rev["examples"] = examples
                     if gate is not None:
                         rev["gate"] = gate
+                    if snapshot is not None:
+                        # Frozen copy of the active draft at decision time; the
+                        # example re-render endpoint reads this so the evidence
+                        # stays reviewable even after later draft changes.
+                        rev["snapshot"] = copy.deepcopy(snapshot)
                     self.add_ledger(
                         "revision_" + status,
                         {"revision_id": revision_id, "reason": reason[:500],

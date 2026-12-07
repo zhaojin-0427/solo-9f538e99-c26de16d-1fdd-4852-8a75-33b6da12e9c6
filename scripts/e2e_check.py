@@ -96,6 +96,51 @@ def main() -> int:
     status, _ = call("POST", "/api/render", {"state": "live", "n": 100_000_001}, expect=400)
     check("trial count over cap rejected", status == 400)
 
+    # --- =n special-case exploit: patch only sampled witness counts --------
+    exploit = seed_ru
+    for n in (1, 21, 31, 41, 51, 61, 71, 81):
+        exploit = exploit.replace(
+            "      few {",
+            f"      ={n} {{Запись эфира уже посмотрел # зритель. "
+            "Ссылка на запись: {replayUrl}}\n      few {", 1)
+    check("exploit mutation applied", exploit != seed_ru)
+    status, rev = call("POST", "/api/revisions",
+                       {"ru": exploit, "author": "译员-=n特例", "tab_id": "tab-e2e-eq"}, expect=200)
+    eq_id = rev["revision"]["id"]
+    check("=n exploit pre-check already rejects",
+          rev["revision"]["gate"]["accepted"] is False)
+    status, rejected = call("POST", f"/api/revisions/{eq_id}/accept", expect=422)
+    gate = rejected.get("gate", {})
+    partial = [e for e in rejected.get("revision", {}).get("examples", [])
+               if e.get("type") == "partially_fixed_group"]
+    check("accept rejects partial group fix with example",
+          rejected.get("code") == "GATE_REJECTED" and bool(partial),
+          json.dumps(rejected.get("gate", {}).get("reasons"), ensure_ascii=False)[:200])
+    ex0 = partial[0] if partial else {}
+    check("example carries state, a still-broken count and both RU snapshots",
+          ex0.get("state") in ("live", "replay") and ex0.get("n") is not None
+          and bool(ex0.get("base_template")) and bool(ex0.get("candidate_template"))
+          and bool(ex0.get("zh_template")))
+    check("full-range coverage reported by gate",
+          gate.get("coverage", {}).get("representative_counts", 0) > 0
+          and gate["coverage"]["max_count"] == cur["max_count"])
+    status, state_eq = call("GET", "/api/state", expect=200)
+    check("current draft unchanged after =n exploit rejection",
+          state_eq["current"]["ru"] == seed_ru)
+    # unsampled same-class count still missing the link in the active draft
+    status, rr = call("POST", "/api/render", {"state": "replay", "n": 101}, expect=200)
+    check("active draft n=101 still missing link (bug preserved, not silently changed)",
+          "http" not in rr["render"]["columns"]["ru"]["text"])
+    # snapshot-backed comparison endpoint
+    status, cmp1 = call("POST", f"/api/revisions/{eq_id}/example_render",
+                        {"state": ex0.get("state", "replay"), "n": ex0.get("n", 101)}, expect=200)
+    check("example render returns three snapshot columns",
+          set(cmp1.get("columns", {})) == {"zh", "base_ru", "candidate_ru"}
+          and bool(cmp1.get("snapshot_at")))
+    bad_input = call("POST", f"/api/revisions/{eq_id}/example_render",
+                     {"state": "mars", "n": 1}, expect=400)
+    check("example render validates state", bad_input[0] == 400)
+
     # --- bad revision: touches an originally good branch -------------------
     bad_ru = seed_ru.replace("# зрителя. Ссылка", "# зрителя! Ссылка")
     check("bad revision mutation applied", bad_ru != seed_ru)
@@ -158,6 +203,15 @@ def main() -> int:
           and accepted["report"]["summary"]["failing"] == 0,
           json.dumps(accepted["report"]["summary"]))
 
+    # the rejected =n revision's snapshot must stay reviewable after the
+    # active draft has since been replaced by the fully fixed text
+    status, cmp2 = call("POST", f"/api/revisions/{eq_id}/example_render",
+                        {"state": ex0.get("state", "replay"), "n": ex0.get("n", 101)}, expect=200)
+    check("snapshot render unchanged after draft replacement",
+          cmp2["columns"]["candidate_ru"]["text"] == cmp1["columns"]["candidate_ru"]["text"]
+          and cmp2["columns"]["base_ru"]["text"] == cmp1["columns"]["base_ru"]["text"]
+          and "http" not in cmp2["columns"]["candidate_ru"]["text"])
+
     # --- manual reject with reason -----------------------------------------
     status, rev = call("POST", "/api/revisions",
                        {"ru": full, "author": "译员-待退", "tab_id": "tab-e2e-C"}, expect=200)
@@ -172,7 +226,7 @@ def main() -> int:
     status, state3 = call("GET", "/api/state", expect=200)
     ids = {x["id"] for x in state3["revisions"]}
     check("all tab submissions visible in shared state",
-          {bad_id, same_id, min_id, full_id, rej_id} <= ids)
+          {bad_id, same_id, min_id, full_id, rej_id, eq_id} <= ids)
     kinds = [e["kind"] for e in state3["ledger"]]
     check("ledger records submit/accept/reject",
           {"revision_submitted", "revision_accepted", "revision_rejected"} <= set(kinds))

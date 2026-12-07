@@ -347,6 +347,49 @@ def collect_witnesses(zh_ast, ru_ast, max_n: int) -> list[int]:
     return sorted(vals)
 
 
+# ---------------------------------------------------------------- full range
+# Plural selection for the supported locales (zh/ja/ko/vi, en-like, ru) is
+# periodic modulo 100 plus explicit ``=k`` overrides.  Enumerating one clean
+# representative per residue 0..min(max,99), plus every in-range explicit
+# value, therefore covers *every* plural-branch region in 0..max (including
+# other-fallback) without rendering up to 100,000,000 counts one by one.
+FULL_RANGE_PERIOD = 100
+
+
+def _explicit_values_in_range(ast, max_n: int) -> set[int]:
+    values: set[int] = set()
+    for node in iter_plurals(ast):
+        for _, _, explicit in node.branches:
+            if explicit is not None and 0 <= explicit <= max_n:
+                values.add(explicit)
+    return values
+
+
+def full_range_counts(zh_ast, ru_ast, max_n: int) -> list[int]:
+    """Branch-complete representative counts for the whole ``0..max_n`` range.
+
+    Every reachable plural branch (explicit ``=k``, keyword category and
+    ``other`` fallback) is selected by at least one returned count.  The set
+    is intentionally small (≤ ~200 entries even at the 1e8 cap).
+    """
+    explicit = _explicit_values_in_range(zh_ast, max_n) | _explicit_values_in_range(ru_ast, max_n)
+    counts: set[int] = {0, max_n}
+    if max_n - 1 >= 0:
+        counts.add(max_n - 1)
+    counts.update(explicit)
+    # One clean (non-explicit) representative per reachable residue so that
+    # keyword/fallback regions are exercised even when every small matching
+    # count has been shadowed by an explicit =n branch.
+    for residue in range(0, min(max_n, FULL_RANGE_PERIOD - 1) + 1):
+        counts.add(residue)
+        candidate = residue
+        while candidate in explicit and candidate + FULL_RANGE_PERIOD <= max_n:
+            candidate += FULL_RANGE_PERIOD
+        if candidate <= max_n:
+            counts.add(candidate)
+    return sorted(counts)
+
+
 def build_nested_combos(zh_ast, ru_ast, cfg: dict) -> tuple[list[dict[str, str]], list[str]]:
     """Cartesian product of non-state select option values (capped)."""
     nested: dict[str, list[str]] = {}
@@ -388,6 +431,36 @@ def build_contexts(zh_ast, ru_ast, max_count: int, cfg: dict) -> list[dict[str, 
         zmap, rmap = cfg["zh"], cfg["ru"]
         for combo in combos:
             for n in witnesses:
+                zctx: dict[str, Any] = {zmap["var"]: zmap[state]}
+                rctx: dict[str, Any] = {rmap["var"]: rmap[state]}
+                for p in iter_plurals(zh_ast):
+                    zctx.setdefault(p.name, n)
+                for p in iter_plurals(ru_ast):
+                    rctx.setdefault(p.name, n)
+                for key, value in combo.items():
+                    zctx.setdefault(key, value)
+                    rctx.setdefault(key, value)
+                contexts.append({
+                    "state": state, "n": n, "combo": dict(combo),
+                    "zh_ctx": zctx, "ru_ctx": rctx,
+                    "warnings": warnings,
+                })
+    return contexts
+
+
+def build_full_contexts(zh_ast, ru_ast, max_count: int, cfg: dict) -> list[dict[str, Any]]:
+    """Full-range contexts: same nested-select combo rules as build_contexts,
+    but the count representatives branch-cover the entire 0..max_count range
+    instead of a sampled witness set.  Used by the acceptance gate so an
+    explicit ``=n`` special case can never hide a still-broken keyword branch.
+    """
+    counts = full_range_counts(zh_ast, ru_ast, max_count)
+    combos, warnings = build_nested_combos(zh_ast, ru_ast, cfg)
+    contexts: list[dict[str, Any]] = []
+    for state in STATES:
+        zmap, rmap = cfg["zh"], cfg["ru"]
+        for combo in combos:
+            for n in counts:
                 zctx: dict[str, Any] = {zmap["var"]: zmap[state]}
                 rctx: dict[str, Any] = {rmap["var"]: rmap[state]}
                 for p in iter_plurals(zh_ast):

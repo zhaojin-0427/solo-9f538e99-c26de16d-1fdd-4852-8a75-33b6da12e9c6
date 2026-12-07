@@ -297,40 +297,110 @@ async function runGlobalTrial() {
 function gateBoxHtml(rev) {
   const g = rev.gate;
   if (!g) return "";
+  const cov = g.coverage || {};
+  const covNote = cov.representative_counts
+    ? `<div class="hint" style="margin-top:6px">全区间符号覆盖：${cov.representative_counts} 个人数代表点 / ${cov.scenarios} 个（状态×人数）场景，覆盖 0–${Number(cov.max_count).toLocaleString("zh-CN")} 的每类 plural 分支（含全部 =n 特例），无需逐个试跑。</div>`
+    : "";
   if (g.accepted) {
     const fixed = (g.fixed_groups || []).map((x) =>
-      `<li>${esc(x.state_label)} · 代表 n=${x.example_n}：修复 ${esc(x.kind)} 组差异（${(x.missing || []).concat(x.extra || []).map((p) => "{" + p + "}").join("、") || "参数对齐"}）</li>`).join("");
-    return `<div class="gate-box ok"><b>提交时预检通过</b>：可完整修复 ${g.fixed_groups.length} 组原错误分支，且未改动任何合格分支。<ul>${fixed}</ul></div>`;
+      `<li>${esc(x.state_label)} · 代表 n=${x.example_n}：修复 ${esc(x.kind)} 组差异（${(x.missing || []).concat(x.extra || []).map((p) => "{" + p + "}").join("、") || "参数对齐"}），组内 ${x.counts_total} 个代表场景全部合格</li>`).join("");
+    const remaining = (g.remaining_groups || []).map((x) =>
+      `<li>${esc(x.state_label)} · 代表 n=${x.n}：仍有 ${esc(x.kind)} 差异（缺 ${(x.missing || []).map((p) => "{" + esc(p) + "}").join("、") || "无"} / 多 ${(x.extra || []).map((p) => "{" + esc(p) + "}").join("、") || "无"}），可在后续修订一并处理</li>`).join("");
+    return `<div class="gate-box ok"><b>提交时预检通过</b>：可完整修复 ${g.fixed_groups.length} 组原错误分支，且未改动任何合格分支。<ul>${fixed}</ul>${
+      remaining ? `<div class="hint" style="margin-top:6px">尚有未处理的原错误组（不影响本次入账）：<ul>${remaining}</ul></div>` : ""
+    }${covNote}</div>`;
   }
   const reasons = (g.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("");
-  return `<div class="gate-box bad"><b>提交时预检不通过</b>（入账时会再次按最新现用稿校验）：<ul>${reasons}</ul></div>`;
+  return `<div class="gate-box bad"><b>提交时预检不通过</b>（入账时会再次按最新现用稿校验）：<ul>${reasons}</ul>${covNote}</div>`;
 }
 
-function examplesHtml(examples) {
+const EXAMPLE_TYPE_LABEL = {
+  preservation_violation: "合格分支被改动",
+  unfixed_group: "原错误组未修复",
+  partially_fixed_group: "仅修组内部分人数（=n 特例）",
+  parse_error: "ICU 语法错误",
+  render_error: "取文案失败",
+};
+
+function tplBlock(title, text, cls) {
+  return `<div class="ex-tpl ${cls || ""}"><span class="ex-tpl-title">${esc(title)}</span>${esc(trimDisplay(text || ""))}</div>`;
+}
+
+function examplesHtml(revId, examples) {
   if (!examples || !examples.length) return "";
   const items = examples.slice(0, 8).map((e) => {
     const head = [
       e.state_label || (e.state ? (e.state === "replay" ? "回放" : "直播") : ""),
       e.n != null ? `n=${e.n}` : "",
-      e.type === "preservation_violation" ? "合格分支被改动" :
-      e.type === "unfixed_group" ? "原错误组未修复" :
-      e.type === "parse_error" ? "ICU 语法错误" : "取文案失败",
+      EXAMPLE_TYPE_LABEL[e.type] || e.type,
+      e.kind ? KIND_LABEL[e.kind] || e.kind : "",
     ].filter(Boolean).join(" · ");
     let body = "";
-    if (e.base_template || e.ru_template || e.zh_template) {
-      body = `<div class="ex-tpl">现用俄文：${esc(trimDisplay(e.base_template || e.ru_template || ""))}</div>`;
+    if (e.base_template || e.ru_template || e.zh_template || e.candidate_template) {
+      body = tplBlock("中文源稿（命中：" + (e.zh_branch || "") + "）", e.zh_template, "zh");
+      body += tplBlock("现用俄文 · 入账当时（命中：" + (e.ru_branch || e.branch || "") + "）",
+        e.base_template || e.ru_template, "ru-base");
       if (e.candidate_template) {
-        body += `<div class="ex-tpl">修订俄文：${esc(trimDisplay(e.candidate_template))}</div>`;
+        body += tplBlock("修订俄文 · 入账当时", e.candidate_template, "ru-cand");
       }
       if (e.missing || e.extra) {
         body += `<div class="ex-tpl">缺参：${esc((e.missing || []).map((p) => "{" + p + "}").join(", ") || "无")}；多参：${esc((e.extra || []).map((p) => "{" + p + "}").join(", ") || "无")}</div>`;
       }
+      if (e.counts_total != null) {
+        const shown = (e.counts || []).slice(0, 12).join(", ");
+        body += `<div class="ex-tpl counts-line">该组在 0–上限 内受影响人数共 ${e.counts_total} 个${
+          e.counts_truncated ? "（下列仅展示前 " + (e.counts || []).length + " 个）" : ""
+        }：${esc(shown)}${e.counts_truncated ? " …" : ""}</div>`;
+      }
+      if (e.fixed_counts && e.fixed_counts.length) {
+        body += `<div class="ex-tpl counts-line ok-counts">已修好的人数（示例）：${esc(e.fixed_counts.join(", "))}</div>`;
+        body += `<div class="ex-tpl counts-line bad-counts">仍有问题的人数（示例）：${esc(e.broken_counts.join(", "))}</div>`;
+      }
     } else if (e.message) {
-      body = `<div class="ex-tpl">${esc(e.message)}</div>`;
+      body = tplBlock("", e.message, "");
     }
-    return `<div class="example-item"><div class="ex-head">${esc(head)}</div>${body}</div>`;
+    const canCompare = e.state && e.n != null;
+    const compare = canCompare ? `
+      <div class="ex-compare-row">
+        <label class="ex-compare-n">对照人数
+          <input type="number" min="0" max="100000000" step="1" value="${e.n}" inputmode="numeric" data-ex-n>
+        </label>
+        <button type="button" class="btn small primary" data-action="example-render"
+          data-rev-id="${esc(revId)}" data-state="${esc(e.state)}" data-n="${e.n}">
+          🔍 点开对照（入账当时两份俄文 + 中文）
+        </button>
+        <span class="hint">按修订卡上冻结的现用稿快照渲染，日后换稿也能复看</span>
+      </div>
+      <div class="ex-render" hidden></div>` : "";
+    return `<details class="example-item" ${e.type === "partially_fixed_group" ? "open" : ""}>
+      <summary class="ex-head">${esc(head)}</summary>
+      ${body}
+      ${compare}
+    </details>`;
   }).join("");
   return `<div class="gate-examples">${items}</div>`;
+}
+
+function snapshotColumnsHtml(payload) {
+  const cols = [
+    { key: "zh", name: "中文源稿", cls: "zh" },
+    { key: "base_ru", name: "现用俄文（入账当时）", cls: "ru" },
+    { key: "candidate_ru", name: "修订俄文（入账当时）", cls: "ru-cand" },
+  ];
+  return `<div class="render-grid three-cols">` + cols.map((c) => {
+    const col = payload.columns[c.key];
+    if (!col) return "";
+    return `
+      <div class="render-col ${c.cls}">
+        <div class="render-head">
+          <span class="lang">${c.name}（${esc(payload.state_label)} · n=${payload.n}）</span>
+          <span class="path">${esc(col.label)}</span>
+        </div>
+        <div class="render-text">${esc(trimDisplay(col.text))}</div>
+        <div class="render-params">${paramChips(col.params, "ok")}</div>
+      </div>`;
+  }).join("") + `</div>
+  <div class="hint snapshot-hint">快照时间：${esc(payload.snapshot_at || "（无记录）")}；该对照不随当前现用稿变化。</div>`;
 }
 
 function revisionCardHtml(rev) {
@@ -352,7 +422,7 @@ function revisionCardHtml(rev) {
   if (status === "rejected") {
     decidedBlock = `
       <div class="reject-reason-box"><b>退回原因：</b>${esc(rev.reason || "（未填写）")}</div>
-      ${examplesHtml(rev.examples)}
+      ${examplesHtml(rev.id, rev.examples)}
       <p class="hint" style="margin:8px 0 0">现用稿未被改动，上方「② 试显」仍可对现用稿任意状态 / 人数试显。</p>`;
   } else if (status === "accepted") {
     decidedBlock = `<div class="accept-info">✓ 该修订已入账并成为最新俄文现用稿（${esc(fmtTime(rev.decided_at))}）。${esc(rev.reason || "")}</div>`;
@@ -720,6 +790,36 @@ function wire() {
     if (confirmBtn) {
       const card = confirmBtn.closest(".rev-card");
       confirmReject(confirmBtn.dataset.id, card);
+      return;
+    }
+
+    // Snapshot-backed example comparison on rejected revision cards.
+    const exBtn = ev.target.closest('[data-action="example-render"]');
+    if (exBtn) {
+      const item = exBtn.closest(".example-item");
+      const nInput = item.querySelector("[data-ex-n]");
+      const n = parseInt(nInput.value, 10);
+      const box = item.querySelector(".ex-render");
+      if (!Number.isInteger(n) || n < 0 || n > 100000000) {
+        box.hidden = false;
+        box.innerHTML = `<div class="trial-error">人数需为 0–100000000 的整数</div>`;
+        return;
+      }
+      exBtn.dataset.n = String(n);
+      exBtn.disabled = true;
+      box.hidden = false;
+      box.innerHTML = `<div class="empty-hint" style="padding:12px">正在按入账当时的现用稿快照渲染…</div>`;
+      try {
+        const data = await api(
+          `/api/revisions/${encodeURIComponent(exBtn.dataset.revId)}/example_render`,
+          { method: "POST", body: { state: exBtn.dataset.state, n } },
+        );
+        box.innerHTML = snapshotColumnsHtml(data);
+      } catch (err) {
+        box.innerHTML = `<div class="trial-error">对照渲染失败：${esc(err.message)}</div>`;
+      } finally {
+        exBtn.disabled = false;
+      }
     }
   });
 }

@@ -38,6 +38,7 @@ def create_app(data_dir: str | None = None) -> Flask:
                 "POST /api/revisions",
                 "POST /api/revisions/<id>/accept",
                 "POST /api/revisions/<id>/reject",
+                "POST /api/revisions/<id>/example_render",
                 "POST /api/reset",
             ],
         }
