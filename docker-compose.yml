@@ -1,0 +1,24 @@
+services:
+  icu-proofreader:
+    build: .
+    image: icu-proofreader-demo:latest
+    container_name: icu-proofreader-demo
+    ports:
+      - "8000:8000"
+    volumes:
+      # Persist current drafts, revision inbox and ledger on the host.
+      - ./data:/app/data
+    environment:
+      - DATA_DIR=/app/data
+      - TZ=Asia/Shanghai
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5); sys.exit(0 if r.status==200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 6s

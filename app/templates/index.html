@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ICU 中俄文案校稿台 · 直播 / 回放链接核对</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">ICU</div>
+    <div>
+      <h1>直播间 ICU 文案校稿台</h1>
+      <p class="sub">中文源稿 × 俄文现用稿 · 直播 / 回放双状态 · 人数 0–1 亿 · 分支缺参 / 多参比对 · 跨标签页修订入账</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span class="health" id="health"><span class="dot" id="health-dot"></span><span id="health-text">连接中…</span></span>
+    <button id="btn-reset" class="btn ghost" type="button" title="清空修订记录并恢复内置演示文案">重置演示数据</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="sync-banner" class="banner warn hidden">
+    <span id="sync-banner-text">现用稿已在其他标签页更新。</span>
+    <button id="btn-reload-current" class="btn small" type="button">载入最新现用稿并重新校检</button>
+  </div>
+
+  <!-- ① 录入 -->
+  <section class="card" id="editor-card">
+    <div class="card-head">
+      <h2><span class="step">①</span> 录入当前中俄两份 ICU MessageFormat 文案</h2>
+      <div class="settings">
+        <label class="max-label">人数上限
+          <input id="max-count" type="number" min="0" max="100000000" step="1" value="100000" inputmode="numeric">
+        </label>
+        <details class="adv">
+          <summary>直播 / 回放状态键映射（默认自动识别）</summary>
+          <div class="mapping-grid">
+            <fieldset>
+              <legend>中文栏</legend>
+              <label>状态变量 <input id="map-zh-var" type="text" placeholder="scene"></label>
+              <label>直播键 <input id="map-zh-live" type="text" placeholder="live"></label>
+              <label>回放键 <input id="map-zh-replay" type="text" placeholder="replay"></label>
+              <label>复数规则
+                <select id="map-zh-locale">
+                  <option value="zh">中文 zh（仅 other，=n 优先）</option>
+                  <option value="en">英语式 en（one = n=1）</option>
+                </select>
+              </label>
+            </fieldset>
+            <fieldset>
+              <legend>俄文栏</legend>
+              <label>状态变量 <input id="map-ru-var" type="text" placeholder="scene"></label>
+              <label>直播键 <input id="map-ru-live" type="text" placeholder="live"></label>
+              <label>回放键 <input id="map-ru-replay" type="text" placeholder="replay"></label>
+              <label>复数规则
+                <select id="map-ru-locale">
+                  <option value="ru">俄语 ru（one/few/many 余数规则）</option>
+                  <option value="en">英语式 en（one = n=1）</option>
+                </select>
+              </label>
+            </fieldset>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <div class="editor-grid">
+      <div class="editor-col">
+        <div class="editor-label">
+          <span class="lang-tag zh">中文 · 源稿</span>
+          <span class="parse-status" id="zh-parse"></span>
+        </div>
+        <textarea id="zh-text" spellcheck="false" autocomplete="off"
+          placeholder="粘贴中文 ICU MessageFormat 文案，例如 {scene, select, live {…} replay {…}}"></textarea>
+      </div>
+      <div class="editor-col">
+        <div class="editor-label">
+          <span class="lang-tag ru">Русский · 俄文现用稿</span>
+          <span class="parse-status" id="ru-parse"></span>
+        </div>
+        <textarea id="ru-text" spellcheck="false" autocomplete="off"
+          placeholder="Вставьте текущий русский ICU MessageFormat…"></textarea>
+      </div>
+    </div>
+
+    <div class="editor-actions">
+      <button id="btn-check" class="btn primary" type="button">仅校检编辑器内容</button>
+      <button id="btn-save" class="btn" type="button">保存为现用稿并校检</button>
+      <span id="editor-msg" class="msg" role="status"></span>
+      <span class="hint">支持嵌套 select、整数 plural、=n、#（按所在 plural 的人数变量计）与普通占位符；两栏始终用同一状态、同一人数取文案，只比对最终填入正文的变量名。</span>
+    </div>
+  </section>
+
+  <!-- ② 试显 -->
+  <section class="card" id="trial-card">
+    <div class="card-head">
+      <h2><span class="step">②</span> 同状态、同人数试显（始终取服务器上的现用稿）</h2>
+    </div>
+    <div class="trial-controls">
+      <div class="seg" id="state-seg" role="group" aria-label="状态">
+        <button type="button" class="seg-btn active" data-state="live">直播 live</button>
+        <button type="button" class="seg-btn" data-state="replay">回放 replay</button>
+      </div>
+      <label class="trial-n-label">人数
+        <input id="trial-n" type="number" min="0" max="100000000" step="1" value="1" inputmode="numeric">
+      </label>
+      <div class="chips" id="n-chips">
+        <button type="button" class="chip" data-n="0">0</button>
+        <button type="button" class="chip" data-n="1">1</button>
+        <button type="button" class="chip" data-n="2">2</button>
+        <button type="button" class="chip" data-n="21">21</button>
+        <button type="button" class="chip" data-n="100">100</button>
+        <button type="button" class="chip" data-n="10000">10000</button>
+        <button type="button" class="chip" data-n="max">上限</button>
+      </div>
+      <button id="btn-trial" class="btn primary" type="button">试显</button>
+    </div>
+    <div id="trial-result" class="trial-result" aria-live="polite">
+      <div class="empty-hint">选择状态并输入人数后点「试显」，两栏会用同一组输入渲染，占位符以示例值替换。</div>
+    </div>
+  </section>
+
+  <!-- ③ 报告 -->
+  <section class="card" id="report-card">
+    <div class="card-head">
+      <h2><span class="step">③</span> 分支差异：缺参 / 多参分组与点开试显</h2>
+      <div class="filters" id="group-filters">
+        <button type="button" class="chip filter active" data-filter="all">全部</button>
+        <button type="button" class="chip filter" data-filter="missing">仅缺参</button>
+        <button type="button" class="chip filter" data-filter="extra">仅多参</button>
+      </div>
+    </div>
+    <div id="report-source" class="report-source"></div>
+    <div id="summary" class="summary-grid"></div>
+    <div id="coverage-note" class="coverage-note"></div>
+    <div id="groups" class="groups"></div>
+  </section>
+
+  <!-- ④ 修订箱 -->
+  <section class="card" id="revision-card">
+    <div class="card-head">
+      <h2><span class="step">④</span> 译员修订箱（不同标签页 / 会话均可提交，自动同步）</h2>
+      <span class="tab-badge" id="tab-badge"></span>
+    </div>
+
+    <form id="rev-form" class="rev-form">
+      <div class="rev-meta">
+        <input id="rev-author" type="text" maxlength="60" placeholder="译员署名（可选）">
+        <input id="rev-note" type="text" maxlength="500" placeholder="修订说明（可选），如：补回回放 one 分支的回放链接">
+      </div>
+      <textarea id="rev-ru" spellcheck="false" autocomplete="off"
+        placeholder="在此粘贴修订后的完整俄文 ICU 文案（会以当前俄文现用稿为基准做入账校验）…"></textarea>
+      <div class="editor-actions">
+        <button type="button" id="btn-fill-current-ru" class="btn ghost">填入当前俄文现用稿</button>
+        <button type="submit" class="btn primary">提交俄文修订</button>
+        <span id="rev-msg" class="msg" role="status"></span>
+      </div>
+      <p class="hint">入账规则：每次入账前以最新现用稿为准；修订须至少完整修好一组原来有错的输入；原先合格输入命中的俄文正文与占位符须逐字保留，否则入账被拦截并自动退回、附问题输入例。手动「退回」也需填写原因。</p>
+    </form>
+
+    <div id="rev-list" class="rev-list"></div>
+  </section>
+
+  <!-- ⑤ 台账 -->
+  <section class="card" id="ledger-card">
+    <details>
+      <summary class="ledger-summary"><h2><span class="step">⑤</span> 入账台账 / 操作记录</h2><span class="hint">（点击展开）</span></summary>
+      <ol id="ledger-list" class="ledger"></ol>
+    </details>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>Flask + 原生 JavaScript · 无外部 CDN · 演示服务 <a href="/api/health" target="_blank" rel="noopener">/api/health</a> · <a href="/api" target="_blank" rel="noopener">API 索引</a></span>
+  <span id="footer-time"></span>
+</footer>
+
+<div id="toast" class="toast hidden" role="status"></div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

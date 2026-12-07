@@ -1,0 +1,14 @@
+.git
+.gitignore
+.venv
+__pycache__
+**/__pycache__
+*.pyc
+data/store.json
+data/store.json.tmp
+data/*.broken.*
+tests
+scripts
+README.md
+DELIVERY.md
+.pytest_cache

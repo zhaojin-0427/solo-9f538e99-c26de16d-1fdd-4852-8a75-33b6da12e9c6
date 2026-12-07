@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+data/store.json
+data/store.json.tmp
+data/*.broken.*
+/tmp/
+*.log
